@@ -169,6 +169,9 @@
     $("dist").textContent = bd < 1000 ? Math.round(bd) + " m" : (bd / 1000).toFixed(bd < 10000 ? 1 : 0) + " km";
     $("sub").textContent = best.name;
     needle.setAttribute("opacity", "1");
+    var v = Math.max(0.1, Math.min(1, 1 - target.dist / 2000));
+    $("music").volume = v;
+    $("music2").volume = v;
   }
 
   /* ---------- Capteurs ---------- */
@@ -200,6 +203,19 @@
   }
 
   $("go").addEventListener("click", async function () {
+    var m1 = $("music"), m2 = $("music2"), switched = false;
+    function toMusic2() {
+      if (switched) return;
+      switched = true;
+      m1.pause();
+      m2.currentTime = 0;
+      m2.play().catch(function () {});
+    }
+    m1.addEventListener("timeupdate", function () {
+      if (m1.currentTime >= 359) toMusic2();   // 5 min 59 s
+    });
+    m1.addEventListener("ended", toMusic2);     // sécurité si la piste finit avant
+    m1.play().catch(function () {});
     try {
       if (typeof DeviceOrientationEvent !== "undefined" &&
           typeof DeviceOrientationEvent.requestPermission === "function") {
@@ -229,6 +245,8 @@
 
   if ("serviceWorker" in navigator) { /* installable sans cache hors-ligne : volontairement vide */ }
 })();
+<audio id="music" src="pirate.mp3" preload="auto"></audio>
+<audio id="music2" src="pirate2.mp3" loop preload="auto"></audio>
 </script>
 </body>
 </html>
