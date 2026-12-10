@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Boussole</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='46' fill='%23111' stroke='%23888' stroke-width='4'/><path d='M50 14 L60 50 L50 46 L40 50Z' fill='%23e53935'/><path d='M50 86 L60 50 L50 54 L40 50Z' fill='%23ddd'/></svg>">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff;
+    font-family: "Roboto", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+  #info { text-align: center; margin-bottom: 18px; min-height: 96px; }
+  #dist { font-size: 56px; font-weight: 300; letter-spacing: -1px; }
+  #sub { font-size: 15px; color: #9a9a9a; margin-top: 4px; min-height: 20px; }
+  #wrap { position: relative; width: min(86vw, 380px); aspect-ratio: 1; }
+  svg { width: 100%; height: 100%; display: block; }
+  #dial { transform-origin: 50% 50%; }
+  #needle { transform-origin: 50% 50%; transition: opacity .3s; }
+  #msg { margin-top: 22px; min-height: 40px; padding: 0 28px; text-align: center;
+    font-size: 14px; color: #8a8a8a; max-width: 420px; }
+  #start { position: absolute; inset: 0; background: #000; z-index: 5; display: flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+  #start button { font: inherit; font-size: 17px; color: #fff; background: #1e1e1e;
+    border: 1px solid #444; border-radius: 28px; padding: 14px 34px; }
+  #start button:focus-visible { outline: 2px solid #6ea8ff; outline-offset: 3px; }
+</style>
+</head>
+<body>
+
+<div id="start">
+  <svg width="96" height="96" viewBox="0 0 100 100" aria-hidden="true">
+    <circle cx="50" cy="50" r="46" fill="#111" stroke="#666" stroke-width="3"/>
+    <path d="M50 14 L60 50 L50 46 L40 50Z" fill="#e53935"/>
+    <path d="M50 86 L60 50 L50 54 L40 50Z" fill="#ddd"/>
+  </svg>
+  <button id="go">Activer la boussole</button>
+</div>
+
+<div id="info">
+  <div id="dist">--</div>
+  <div id="sub">Recherche…</div>
+</div>
+
+<div id="wrap">
+  <svg viewBox="-200 -200 400 400" role="img" aria-label="Boussole">
+    <circle r="196" fill="#0d0d0d" stroke="#2a2a2a" stroke-width="2"/>
+    <g id="dial"></g>
+    <!-- repère fixe en haut (direction du téléphone) -->
+    <path d="M0 -204 L-9 -222 L9 -222Z" transform="translate(0,22)" fill="#fff"/>
+    <!-- aiguille -->
+    <g id="needle" opacity="0.25">
+      <path d="M0 -140 L16 0 L0 -12 L-16 0Z" fill="#e53935"/>
+      <path d="M0 140 L16 0 L0 12 L-16 0Z" fill="#cfcfcf"/>
+      <circle r="7" fill="#111" stroke="#666" stroke-width="2"/>
+    </g>
+  </svg>
+</div>
+<div id="msg"></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var dial = $("dial"), needle = $("needle");
+
+  /* ---------- Cadran (identique à une boussole classique) ---------- */
+  (function buildDial() {
+    var ns = "http://www.w3.org/2000/svg", html = "";
+    for (var a = 0; a < 360; a += 2) {
+      var major = a % 30 === 0, mid = a % 10 === 0;
+      var len = major ? 20 : (mid ? 13 : 7);
+      html += '<line x1="0" y1="' + (-184) + '" x2="0" y2="' + (-184 + len) +
+        '" stroke="' + (major ? "#fff" : "#6b6b6b") + '" stroke-width="' + (major ? 3 : 1.5) +
+        '" transform="rotate(' + a + ')"/>';
+    }
+    var cards = { 0: "N", 90: "E", 180: "S", 270: "O" };
+    [0, 90, 180, 270].forEach(function (a) {
+      html += '<text x="0" y="-142" text-anchor="middle" dominant-baseline="middle" ' +
+        'font-size="34" font-weight="500" fill="' + (a === 0 ? "#e53935" : "#fff") +
+        '" transform="rotate(' + a + ') ">' + cards[a] + "</text>";
+    });
+    [30, 60, 120, 150, 210, 240, 300, 330].forEach(function (a) {
+      html += '<text x="0" y="-146" text-anchor="middle" dominant-baseline="middle" ' +
+        'font-size="15" fill="#8a8a8a" transform="rotate(' + a + ')">' + a + "</text>";
+    });
+    dial.innerHTML = html;
+  })();
+
+  /* ---------- État ---------- */
+  var heading = null, shownHeading = 0, shownNeedle = 0;
+  var pos = null, bars = [], target = null, lastFetch = null, fetching = false;
+
+  function msg(t) { $("msg").textContent = t || ""; }
+
+  /* ---------- Maths ---------- */
+  var R = 6371000, rad = Math.PI / 180;
+  function distance(a, b) {
+    var dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function bearing(a, b) {
+    var y = Math.sin((b.lon - a.lon) * rad) * Math.cos(b.lat * rad);
+    var x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) -
+      Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos((b.lon - a.lon) * rad);
+    return (Math.atan2(y, x) / rad + 360) % 360;
+  }
+  function shortest(from, to) { return ((to - from + 540) % 360) - 180; }
+
+  /* ---------- Recherche des bars (OpenStreetMap / Overpass) ---------- */
+  var ENDPOINTS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter"
+  ];
+  async function overpass(lat, lon, radius) {
+    var q = '[out:json][timeout:20];(' +
+      'nwr["amenity"~"^(bar|pub|biergarten)$"](around:' + radius + ',' + lat + ',' + lon + ');' +
+      ');out center tags 60;';
+    var lastErr;
+    for (var i = 0; i < ENDPOINTS.length; i++) {
+      try {
+        var r = await fetch(ENDPOINTS[i] + "?data=" + encodeURIComponent(q));
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        var j = await r.json();
+        return j.elements.map(function (e) {
+          return {
+            lat: e.lat != null ? e.lat : (e.center && e.center.lat),
+            lon: e.lon != null ? e.lon : (e.center && e.center.lon),
+            name: (e.tags && e.tags.name) || "Bar sans nom"
+          };
+        }).filter(function (b) { return b.lat != null; });
+      } catch (err) { lastErr = err; }
+    }
+    throw lastErr;
+  }
+
+  async function refreshBars() {
+    if (!pos || fetching) return;
+    fetching = true;
+    try {
+      var radii = [1500, 5000, 15000, 40000], found = [];
+      for (var i = 0; i < radii.length && !found.length; i++) {
+        found = await overpass(pos.lat, pos.lon, radii[i]);
+      }
+      bars = found;
+      lastFetch = { lat: pos.lat, lon: pos.lon, t: Date.now() };
+      if (!bars.length) { $("dist").textContent = "--"; $("sub").textContent = "Aucun bar trouvé"; }
+      pickTarget();
+    } catch (e) {
+      $("sub").textContent = "Réseau indisponible";
+    }
+    fetching = false;
+  }
+
+  function pickTarget() {
+    if (!pos || !bars.length) { target = null; return; }
+    var best = null, bd = Infinity;
+    bars.forEach(function (b) {
+      var d = distance(pos, b);
+      if (d < bd) { bd = d; best = b; }
+    });
+    target = { bar: best, dist: bd, brg: bearing(pos, best) };
+    $("dist").textContent = bd < 1000 ? Math.round(bd) + " m" : (bd / 1000).toFixed(bd < 10000 ? 1 : 0) + " km";
+    $("sub").textContent = best.name;
+    needle.setAttribute("opacity", "1");
+  }
+
+  /* ---------- Capteurs ---------- */
+  function onOrient(e) {
+    var h = null;
+    if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;       // iOS
+    else if (e.absolute === true && e.alpha != null) h = (360 - e.alpha) % 360;        // Android
+    else if (e.type === "deviceorientationabsolute" && e.alpha != null) h = (360 - e.alpha) % 360;
+    if (h != null) heading = h;
+  }
+
+  function startSensors() {
+    if ("ondeviceorientationabsolute" in window) {
+      window.addEventListener("deviceorientationabsolute", onOrient, true);
+    } else {
+      window.addEventListener("deviceorientation", onOrient, true);
+    }
+    if (!navigator.geolocation) { msg("Géolocalisation non disponible."); return; }
+    navigator.geolocation.watchPosition(function (p) {
+      pos = { lat: p.coords.latitude, lon: p.coords.longitude };
+      msg("");
+      var moved = lastFetch ? distance(pos, lastFetch) : Infinity;
+      if (!lastFetch || moved > 250 || (Date.now() - lastFetch.t > 300000)) refreshBars();
+      else pickTarget();
+    }, function (err) {
+      msg(err.code === 1 ? "Autorise la localisation pour ce site dans Chrome."
+                         : "Position introuvable, va dehors ou active le GPS.");
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }
+
+  $("go").addEventListener("click", async function () {
+    try {
+      if (typeof DeviceOrientationEvent !== "undefined" &&
+          typeof DeviceOrientationEvent.requestPermission === "function") {
+        await DeviceOrientationEvent.requestPermission();   // iPhone uniquement
+      }
+    } catch (e) {}
+    $("start").style.display = "none";
+    startSensors();
+    msg("Si l'aiguille dérive, dessine un 8 avec le téléphone.");
+    setTimeout(function () { if (!pos) return; msg(""); }, 6000);
+  });
+
+  /* ---------- Rendu ---------- */
+  function frame() {
+    if (heading != null) {
+      shownHeading = (shownHeading + shortest(shownHeading, heading) * 0.15 + 360) % 360;
+      dial.setAttribute("transform", "rotate(" + (-shownHeading) + ")");
+      if (target) {
+        var want = (target.brg - shownHeading + 360) % 360;
+        shownNeedle = (shownNeedle + shortest(shownNeedle, want) * 0.2 + 360) % 360;
+        needle.setAttribute("transform", "rotate(" + shownNeedle + ")");
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  if ("serviceWorker" in navigator) { /* installable sans cache hors-ligne : volontairement vide */ }
+})();
+</script>
+</body>
+</html>
