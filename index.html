@@ -169,9 +169,7 @@
     $("dist").textContent = bd < 1000 ? Math.round(bd) + " m" : (bd / 1000).toFixed(bd < 10000 ? 1 : 0) + " km";
     $("sub").textContent = best.name;
     needle.setAttribute("opacity", "1");
-    var v = Math.max(0.1, Math.min(1, 1 - target.dist / 2000));
-    $("music").volume = v;
-    $("music2").volume = v;
+    setVolume(Math.max(0.1, Math.min(1, 1 - bd / 2000)));
   }
 
   /* ---------- Capteurs ---------- */
@@ -202,20 +200,31 @@
     }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
   }
 
-  $("go").addEventListener("click", async function () {
-    var m1 = $("music"), m2 = $("music2"), switched = false;
-    function toMusic2() {
+  /* ---------- Musique (protégée : une erreur ici ne bloque jamais la boussole) ---------- */
+  var m1 = null, m2 = null, switched = false;
+  try {
+    m1 = new Audio("pirate1.mp3");
+    m2 = new Audio("pirate2.mp3");
+    m1.preload = "auto"; m2.preload = "auto";
+    m2.loop = true;
+    var toMusic2 = function () {
       if (switched) return;
       switched = true;
-      m1.pause();
-      m2.currentTime = 0;
-      m2.play().catch(function () {});
-    }
+      try { m1.pause(); m2.currentTime = 0; m2.play().catch(function () {}); } catch (e) {}
+    };
     m1.addEventListener("timeupdate", function () {
       if (m1.currentTime >= 359) toMusic2();   // 5 min 59 s
     });
-    m1.addEventListener("ended", toMusic2);     // sécurité si la piste finit avant
-    m1.play().catch(function () {});
+    m1.addEventListener("ended", toMusic2);
+  } catch (e) {}
+  function startMusic() {
+    try { switched = false; m2.pause(); m1.currentTime = 0; m1.play().catch(function () {}); } catch (e) {}
+  }
+  function setVolume(v) {
+    try { m1.volume = v; m2.volume = v; } catch (e) {}
+  }
+
+  $("go").addEventListener("click", async function () {
     try {
       if (typeof DeviceOrientationEvent !== "undefined" &&
           typeof DeviceOrientationEvent.requestPermission === "function") {
@@ -224,6 +233,7 @@
     } catch (e) {}
     $("start").style.display = "none";
     startSensors();
+    startMusic();
     msg("Si l'aiguille dérive, dessine un 8 avec le téléphone.");
     setTimeout(function () { if (!pos) return; msg(""); }, 6000);
   });
@@ -245,8 +255,6 @@
 
   if ("serviceWorker" in navigator) { /* installable sans cache hors-ligne : volontairement vide */ }
 })();
-<audio id="music" src="pirate1.mp3" preload="auto"></audio>
-<audio id="music2" src="pirate2.mp3" loop preload="auto"></audio>
 </script>
 </body>
 </html>
